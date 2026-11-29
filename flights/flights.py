@@ -16,7 +16,7 @@ def output_results(flights: list[dict], output_file):
 
     
 def main():
-    flights = GoogleFlights(headless=True, debug=True)
+    flights = GoogleFlights(headless=False)  # headless=True, debug=True)
     print("Searching for flights...")
     result = flights.search("Chicago", "Milan", "2027-08-27",
                             passengers=2, ticket_type="Economy", max_layovers=1, carryon_bags=1)
