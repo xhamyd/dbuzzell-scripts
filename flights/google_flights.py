@@ -111,8 +111,8 @@ class GoogleFlights:
             List of raw text for each flight found
         """
         with sync_playwright() as p:
-            self._print("\t\tLaunching Firefox...")
-            browser = p.firefox.launch(headless=self.headless, slow_mo=100)
+            self._print("\t\tLaunching Chromium...")
+            browser = p.chromium.launch(headless=self.headless, slow_mo=100)
 
             try:
                 page = browser.new_page()
@@ -203,10 +203,10 @@ class GoogleFlights:
                 self._print("\t\tClicking on each flight for more details...")
                 flight_cards = page.get_by_role("listitem").filter(has=page.locator("button[aria-expanded]"))      
                 flight_cards.first.wait_for(state="visible", timeout=10000)          
-                count = flight_cards.count()
+                count = flight_cards.count() - 1  # Last button is "View fewer flights", so skip it
 
                 card_infos = list()
-                for i in range(3):  # count):
+                for i in range(count):
                     self._print(f"\t\t\tFlight #{i} of {count}")
                     card = flight_cards.nth(i)
                     card.scroll_into_view_if_needed()  # To unavoid "not visible" errors
@@ -219,8 +219,6 @@ class GoogleFlights:
                     if btn.get_attribute("aria-expanded") == "true":
                         btn.click()
                         btn.wait_for(state="visible")
-                        # # self._attempt_retries(page, max_retries)
-                        # card.get_by_text("Travel time:").first.wait_for(state="hidden", timeout=3000)
 
                     # Remove fixed-width spaces and save
                     clean_text = raw_text.replace('\u202f', ' ').replace('\xa0', ' ')
