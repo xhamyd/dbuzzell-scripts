@@ -271,59 +271,80 @@ class GoogleFlights:
         return dict(layover_time=parsed_time, airport=parsed_airport)
 
     def _parse(self, card_infos: list[str], depart_date: datetime) -> list[dict]:
-        obj = ParseRegex()
-        parse_regex = re.compile(str(obj), re.DOTALL)  # re.DOTALL needed for capturing multilines for "amenities"
-
+        parse_regex_collection = ParseRegex()
         results = list()
+        
         for card in card_infos:
-            if (parse_match := parse_regex.fullmatch(card)) is None:
-                self._print("Card didn't parse cleanly, breakpoint to debug:")
-                breakpoint()
-                raise RuntimeError
-            else:
-                parse_dict = parse_match.groupdict()
-
             card_dict = dict()
-            card_dict["departure_date"] = parse_dict["departure_date"]
-            if (co2_match := re.match(r"([\d,]+)\skg\sCO2e", parse_dict["co2_kg"])) is None:
-                # Skip CO2 parsing, give the raw value
-                card_dict["co2"] = parse_dict["co2_kg"]
-            else:
-                card_dict["co2_kg"] = int(co2_match.group(1).replace(",", ""))
-            if (emissions_match := re.match(r"((?:\+|\-)\d+)%\semissions", parse_dict["emissions"])) is None:
-                # Skip emissions parsing, give the raw value
-                card_dict["emissions"] = parse_dict["emissions"]
-            else:
-                card_dict["emissions_pct"] = int(emissions_match.group(1))
-            card_dict["price"] = parse_dict["price"]
-            card_dict["layover"] = self._parse_layover(parse_dict["layover_time"],
-                                                       parse_dict["layover_airport"],
-                                                       parse_dict["layover_airport_code"])
+            parse_ind = 0
+            multilines = list()
+            for line in card.splitlines():
+                (name, parser, regex) = parse_regex_collection[parse_ind]
 
-            card_dict["flights"] = list()
-            for leg_i in (1, 2):
-                flight_leg = dict(departing=self._parse_flight_segment(parse_dict[f"departing_time_{leg_i}"],
-                                                                       parse_dict[f"departing_days_{leg_i}"],
-                                                                       parse_dict[f"departing_airport_{leg_i}"],
-                                                                       parse_dict[f"departing_airport_code_{leg_i}"],
-                                                                       depart_date),
-                                  arriving=self._parse_flight_segment(parse_dict[f"arriving_time_{leg_i}"],
-                                                                      parse_dict[f"arriving_days_{leg_i}"],
-                                                                      parse_dict[f"arriving_airport_{leg_i}"],
-                                                                      parse_dict[f"arriving_airport_code_{leg_i}"],
-                                                                      depart_date))
-                flight_leg |= self._parse_flight_leg(parse_dict[f"travel_time_{leg_i}"],
-                                                     parse_dict[f"overnight_{leg_i}"],
-                                                     parse_dict[f"airline_{leg_i}"],
-                                                     parse_dict[f"ticket_type_{leg_i}"],
-                                                     parse_dict[f"plane_{leg_i}"],
-                                                     parse_dict[f"flight_num_{leg_i}"],
-                                                     parse_dict[f"amenities_{leg_i}"])
-                card_dict["flights"].append(flight_leg)
+                if (parse_match := re.match(regex, line)) is None:
+                    # Parse didn't match, but should have
+                    breakpoint()
+                else:
+                    # Successful parser used, increment to the next one
+                    # NOTE: This will fail with multiline parsing
+                    parse_ind += 1
 
-            results.append(card_dict)
+                    if (parsed := parser(parse_match)) is None:
+                        # Nothing to parse out, continue to next line
+                        continue
+                    else:
+                        # Save the parsed info
+                        card_dict |= parsed
 
-        return results
+
+        #     if (parse_match := parse_regex.fullmatch(card)) is None:
+        #         self._print("Card didn't parse cleanly, breakpoint to debug:")
+        #         breakpoint()
+        #         raise RuntimeError
+        #     else:
+        #         parse_dict = parse_match.groupdict()
+
+        #     card_dict = dict()
+        #     card_dict["departure_date"] = parse_dict["departure_date"]
+        #     if (co2_match := re.match(r"([\d,]+)\skg\sCO2e", parse_dict["co2_kg"])) is None:
+        #         # Skip CO2 parsing, give the raw value
+        #         card_dict["co2"] = parse_dict["co2_kg"]
+        #     else:
+        #         card_dict["co2_kg"] = int(co2_match.group(1).replace(",", ""))
+        #     if (emissions_match := re.match(r"((?:\+|\-)\d+)%\semissions", parse_dict["emissions"])) is None:
+        #         # Skip emissions parsing, give the raw value
+        #         card_dict["emissions"] = parse_dict["emissions"]
+        #     else:
+        #         card_dict["emissions_pct"] = int(emissions_match.group(1))
+        #     card_dict["price"] = parse_dict["price"]
+        #     card_dict["layover"] = self._parse_layover(parse_dict["layover_time"],
+        #                                                parse_dict["layover_airport"],
+        #                                                parse_dict["layover_airport_code"])
+
+        #     card_dict["flights"] = list()
+        #     for leg_i in (1, 2):
+        #         flight_leg = dict(departing=self._parse_flight_segment(parse_dict[f"departing_time_{leg_i}"],
+        #                                                                parse_dict[f"departing_days_{leg_i}"],
+        #                                                                parse_dict[f"departing_airport_{leg_i}"],
+        #                                                                parse_dict[f"departing_airport_code_{leg_i}"],
+        #                                                                depart_date),
+        #                           arriving=self._parse_flight_segment(parse_dict[f"arriving_time_{leg_i}"],
+        #                                                               parse_dict[f"arriving_days_{leg_i}"],
+        #                                                               parse_dict[f"arriving_airport_{leg_i}"],
+        #                                                               parse_dict[f"arriving_airport_code_{leg_i}"],
+        #                                                               depart_date))
+        #         flight_leg |= self._parse_flight_leg(parse_dict[f"travel_time_{leg_i}"],
+        #                                              parse_dict[f"overnight_{leg_i}"],
+        #                                              parse_dict[f"airline_{leg_i}"],
+        #                                              parse_dict[f"ticket_type_{leg_i}"],
+        #                                              parse_dict[f"plane_{leg_i}"],
+        #                                              parse_dict[f"flight_num_{leg_i}"],
+        #                                              parse_dict[f"amenities_{leg_i}"])
+        #         card_dict["flights"].append(flight_leg)
+
+        #     results.append(card_dict)
+
+        # return results
 
     def search(self, origin, destination, departure_date,
                passengers=1, ticket_type="Economy", max_layovers=-1, carryon_bags=0):
@@ -354,7 +375,7 @@ class GoogleFlights:
         self._print("\tExtracting the page...")
         flights_data = self._extract(origin, destination, depart_date.strftime("%Y-%m-%d"),
                                      passengers, ticket_type, max_layovers, carryon_bags,
-                                     max_retries=5)
+                                     max_retries=10)
         self._print("\tParsing the info...")
         # flights_data = ["Departure\nFri, Aug 27\n1,027 kg CO2e\n+13% emissions\nSelect flight\n$1,236\n3:45 PMChicago O'Hare International Airport (ORD)\nTravel time: 7 hr 25 minOvernight\n5:10 AM+1Dublin Airport (DUB)\nAer LingusEconomyAirbus A330EI 122\nAverage legroom (31 in)\nFree ultra fast Wi-Fi\nIn-seat power & USB outlets\nOn-demand video\nEmissions estimate: 749 kg CO2e\nContrail warming potential: Medium\n1 hr 50 min layoverDublin (DUB)\n7:00 AM+1Dublin Airport (DUB)\nTravel time: 2 hr 40 min\n10:40 AM+1Milan Linate Airport (LIN)\nAer LingusEconomyAirbus A320EI 432\nAverage legroom (30 in)\nEmissions estimate: 278 kg CO2e\nContrail warming potential: Low", "Departure\nFri, Aug 27\n835 kg CO2e\n-8% emissions\nSelect flight\n$1,324\n5:10 PMChicago O'Hare International Airport (ORD)\nTravel time: 8 hr 5 minOvernight\n8:15 AM+1Aéroport de Paris-Charles de Gaulle (CDG)\nAir FranceEconomyAirbus A350AF 67\nAverage legroom (31 in)\nIn-seat USB outlet\nOn-demand video\nEmissions estimate: 668 kg CO2e\nContrail warming potential: Medium\n1 hr 35 min layoverParis (CDG)\n9:50 AM+1Aéroport de Paris-Charles de Gaulle (CDG)\nTravel time: 1 hr 30 min\n11:20 AM+1Milan Linate Airport (LIN)\nAir FranceEconomyAirbus A220-300 PassengerAF 1412\nAverage legroom (30 in)\nIn-seat USB outlet\nEmissions estimate: 167 kg CO2e\nContrail warming potential: Low", "Departure\nFri, Aug 27\n997 kg CO2e\n+10% emissions\nSelect flight\n$1,326\n2:10 PMChicago O'Hare International Airport (ORD)\nTravel time: 2 hr 31 min\n5:41 PMBoston Logan International Airport (BOS)\nDeltaEconomyAirbus A319DL 1818\nAverage legroom (31 in)\nFree Wi-Fi\nIn-seat power & USB outlets\nLive TV\nEmissions estimate: 289 kg CO2e\nContrail warming potential: Medium\n2 hr 14 min layoverBoston (BOS)\n7:55 PMBoston Logan International Airport (BOS)\nTravel time: 7 hr 30 minOvernight\n9:25 AM+1Milano Malpensa Airport (MXP)\nDeltaEconomyAirbus A330DL 268\nAverage legroom (31 in)\nFree Wi-Fi\nIn-seat power & USB outlets\nOn-demand video\nEmissions estimate: 708 kg CO2e\nContrail warming potential: Medium"]
         results = self._parse(flights_data, depart_date)
