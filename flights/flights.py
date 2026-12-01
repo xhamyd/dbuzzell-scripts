@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 from google_flights import GoogleFlights
@@ -16,11 +17,15 @@ def output_results(flights: list[dict], output_file):
 
     
 def main():
+    DEPARTURE_DATE = datetime(year=2027, month=8, day=27)
+
     flights = GoogleFlights(headless=False, debug=True)
-    print("Searching for flights...")
-    result = flights.search("ORD", "MXP", "2027-08-27",
-                            passengers=1, ticket_type="Economy", max_layovers=1, carryon_bags=1)
-    output_results(result, Path("./google_flights.csv"))
+    # print("Searching for flights...")
+    # flight_text = flights.search("ORD", "MXP", DEPARTURE_DATE,
+    #                              passengers=1, ticket_type="Economy", max_layovers=1, carryon_bags=1)
+    flight_text = Path("./meow.txt").read_text(encoding="latin-1").split("=====\n")
+    results = flights.parse(flight_text, departure_year=DEPARTURE_DATE.year)
+    output_results(results, Path("./google_flights.csv"))
 
 
 if __name__ == "__main__":

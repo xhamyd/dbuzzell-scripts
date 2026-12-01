@@ -1,8 +1,9 @@
 """Source: https://github.com/hugoglvs/google-flights-scraper"""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 import re
 import time
+from typing import Optional
 
 from playwright.sync_api import sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -83,16 +84,16 @@ class GoogleFlights:
         print("Page text:")
         print(page.locator("body").inner_text()[:3000])
 
-        page.screenshot(path=f"flights_timeout_{datetime.now():%Y%m%d_%H%M%S}.png", full_page=True)
+        page.screenshot(path=f"google_flights_timeout_{datetime.now():%Y%m%d_%H%M%S}.png", full_page=True)
 
     def _print(self, msg: str, *args, **kwargs):
         """Safe call to print to only turn on when self.debug is turned on."""
         if self.debug:
             print(msg, *args, **kwargs)
 
-    def _extract(self, origin, destination, departure_date,
-                 passengers, ticket_type, max_layovers, carryon_bags,
-                 max_retries=2) -> list[str]:
+    def _webscrape(self, origin, destination, departure_date,
+                   passengers, ticket_type, max_layovers, carryon_bags,
+                   max_retries=2) -> list[str]:
         """
         Navigate to the Google Flights page and input flight search parameters.
 
@@ -205,7 +206,7 @@ class GoogleFlights:
                 flight_cards.first.wait_for(state="visible", timeout=10000)          
                 count = flight_cards.count() - 1  # Last button is "View fewer flights", so skip it
 
-                card_infos = list()
+                card_infos: list[str] = list()
                 for i in range(count):
                     self._print(f"\t\t\tFlight #{i} of {count}")
                     card = flight_cards.nth(i)
@@ -231,71 +232,136 @@ class GoogleFlights:
 
         return card_infos
 
-    @staticmethod
-    def _parse_flight_segment(ptime, pdays, pname, pcode, depart_date):
-        # Add date info to parsed time info
-        parsed_time = datetime.strptime(ptime, "%I:%M %p").replace(year=depart_date.year,
-                                                                   month=depart_date.month,
-                                                                   day=depart_date.day)
-        parsed_days = int(pdays) if pdays else 0
-        parsed_airport = dict(name=pname, code=pcode)
-        return dict(time=parsed_time, days=parsed_days, airport=parsed_airport)
+    # @staticmethod
+    # def _parse_flight_segment(ptime, pdays, pname, pcode, depart_date):
+    #     # Add date info to parsed time info
+    #     parsed_time = datetime.strptime(ptime, "%I:%M %p").replace(year=depart_date.year,
+    #                                                                month=depart_date.month,
+    #                                                                day=depart_date.day)
+    #     parsed_days = int(pdays) if pdays else 0
+    #     parsed_airport = dict(name=pname, code=pcode)
+    #     return dict(time=parsed_time, days=parsed_days, airport=parsed_airport)
 
-    @staticmethod
-    def _parse_flight_leg(ptime, povernight, pairline, pticket, pplane, pflight, pamenities) -> dict:
-        if (time_match := re.match(r"(\d+) hr (\d+) min", ptime)) is None:
-            parsed_time = ptime
-        else:
-            parsed_time = timedelta(hours=int(time_match.group(1)),
-                                    minutes=int(time_match.group(2)))
-        parsed_overnight = True if povernight else False
-        parsed_amenities = pamenities.splitlines()
+    # @staticmethod
+    # def _parse_flight_leg(ptime, povernight, pairline, pticket, pplane, pflight, pamenities) -> dict:
+    #     if (time_match := re.match(r"(\d+) hr (\d+) min", ptime)) is None:
+    #         parsed_time = ptime
+    #     else:
+    #         parsed_time = timedelta(hours=int(time_match.group(1)),
+    #                                 minutes=int(time_match.group(2)))
+    #     parsed_overnight = True if povernight else False
+    #     parsed_amenities = pamenities.splitlines()
 
-        return dict(travel_time=parsed_time,
-                    overnight=parsed_overnight,
-                    airline=pairline,
-                    ticket_type=pticket,
-                    plane=pplane,
-                    flight_num=pflight,
-                    amenities=parsed_amenities)
+    #     return dict(travel_time=parsed_time,
+    #                 overnight=parsed_overnight,
+    #                 airline=pairline,
+    #                 ticket_type=pticket,
+    #                 plane=pplane,
+    #                 flight_num=pflight,
+    #                 amenities=parsed_amenities)
 
-    @staticmethod
-    def _parse_layover(ptime, pname, pcode) -> dict:
-        if (time_match := re.match(r"(\d+) hr (\d+) min", ptime)) is None:
-            parsed_time = ptime
-        else:
-            parsed_time = timedelta(hours=int(time_match.group(1)),
-                                    minutes=int(time_match.group(2)))
-        parsed_airport = dict(name=pname, code=pcode)
+    # @staticmethod
+    # def _parse_layover(ptime, pname, pcode) -> dict:
+    #     if (time_match := re.match(r"(\d+) hr (\d+) min", ptime)) is None:
+    #         parsed_time = ptime
+    #     else:
+    #         parsed_time = timedelta(hours=int(time_match.group(1)),
+    #                                 minutes=int(time_match.group(2)))
+    #     parsed_airport = dict(name=pname, code=pcode)
 
-        return dict(layover_time=parsed_time, airport=parsed_airport)
+    #     return dict(layover_time=parsed_time, airport=parsed_airport)
 
-    def _parse(self, card_infos: list[str], depart_date: datetime) -> list[dict]:
+    def _extract(self, card_infos: list[str]) -> list[dict]:
         parse_regex_collection = ParseRegex()
-        results = list()
-        
+        results: list[dict] = list()
+
+        # 1. Basic Parsing - extract info from capture groups
         for card in card_infos:
+            card_lines = card.splitlines()
+
             card_dict = dict()
             parse_ind = 0
-            multilines = list()
-            for line in card.splitlines():
+            multilines: list[str] = list()
+            add_next_line: Optional[str] = None
+            for line in card_lines:
                 (name, parser, regex) = parse_regex_collection[parse_ind]
 
                 if (parse_match := re.match(regex, line)) is None:
-                    # Parse didn't match, but should have
-                    breakpoint()
+                    if add_next_line:
+                        # This line should be added to the last regex capture group (eg. "layover_additional")
+                        card_dict[add_next_line] += f"\n{line}"
+                        add_next_line = None
+                        continue  # to the next line, no need to continue parsing this line
+                    else:
+                        # Parse didn't match, but should have
+                        breakpoint()
+                # else:
+                #     pass
+
+                if name.startswith("amenities"):
+                    if parse_ind + 1 == len(parse_regex_collection):
+                        #If this is the last parser, just copy the remaining text and move to the next card
+                        breakpoint()
+
+                        curr_line_i = card_lines.index(line)
+                        multilines = card_lines[curr_line_i:]
+                        card_dict[name] = "\n".join(multilines)
+                        break  # out of line loop, continuing the card loop
+                    elif line == card_lines[-1]:
+                        # We're in a multiline collection but there's only 1 parse left to go
+                        # Right now, assuming this only happens for nonstop flights (i.e. no 2nd flight leg to parse)
+
+                        # Process is the same as ending the multiline case, 
+                        # just need to skip the parser to the last one in the list
+                        next_parse_ind = len(parse_regex_collection) - 1
+                    else:
+                        # Nominal case
+                        next_parse_ind = parse_ind + 1
+
+                    next_name, next_parser, next_regex = parse_regex_collection[next_parse_ind]
+
+                    if (next_match := re.match(next_regex, line)) is None:
+                        # Still on an amenity line, add to multilines
+                        multilines.append(line)
+                        continue  # to the next line
+                    else:
+                        # Save the cached lines as the "parsed" amenities
+                        card_dict[name] = "\n".join(multilines)
+
+                        # Fix with the correct parser and match, to be parsed later on
+                        name, parser, regex = next_name, next_parser, next_regex
+                        parse_match = next_match
+
+                        if next_name == "layover":
+                            # Do some special multiline parsing, in some weird scenarios
+                            add_next_line = "layover_additional"
+
+                        # Reset variables
+                        multilines = list()
+                        parse_ind += 2  # skip the index past the amenities and the next parser,
+                                        # since the next parse_regex_collection lookup isn't until the next line
                 else:
                     # Successful parser used, increment to the next one
-                    # NOTE: This will fail with multiline parsing
                     parse_ind += 1
 
-                    if (parsed := parser(parse_match)) is None:
-                        # Nothing to parse out, continue to next line
-                        continue
-                    else:
-                        # Save the parsed info
-                        card_dict |= parsed
+                if (parsed := parser(parse_match)) is None:
+                    assert parser.__name__ == "_parse_none"
+                    continue
+                else:
+                    # Save the parsed info
+                    card_dict |= parsed
 
+            results.append(card_dict)
+
+        return results
+
+    def _parse(self, results: list[dict]) -> list[dict]:
+        # 2. Data clean - refined parsing of data types/info
+        for result in results:
+            result["departure_date"] = datetime.strptime(result["departure_date"], "%a, %b %#d")
+            breakpoint()
+
+        return results
 
         #     if (parse_match := parse_regex.fullmatch(card)) is None:
         #         self._print("Card didn't parse cleanly, breakpoint to debug:")
@@ -347,14 +413,14 @@ class GoogleFlights:
         # return results
 
     def search(self, origin, destination, departure_date,
-               passengers=1, ticket_type="Economy", max_layovers=-1, carryon_bags=0):
+               passengers=1, ticket_type="Economy", max_layovers=-1, carryon_bags=0) -> list[str]:
         """
         Search for one-way flights using specified parameters and scrape the results.
 
         Args:
             origin (str): Departure city.
             destination (str): Arrival city.
-            departure_date (str): Date of departure.
+            departure_date (datetime): Date of departure.
         (optional):
             passengers (int): Number of passengers, defaults to 1.
             ticket_type (str): Ticket type, defaults to "Economy". Options defined in cls.TICKET_TYPES
@@ -362,21 +428,36 @@ class GoogleFlights:
             carryon_bags (int): Number of carryon bags, defaults to 0.
 
         Returns:
-            dict: Parsed flight data.
+            Scraped flight data, as a list of raw text.
         """
-        # Validate inputs
-        depart_date = datetime.strptime(departure_date, "%Y-%m-%d")
-        assert depart_date >= datetime.today()  # Cannot look up flights in the past
+        self._print("\tValidating inputs...")
+        assert departure_date >= datetime.today()  # Cannot look up flights in the past
         assert passengers >= 1
         assert ticket_type in self.TICKET_TYPES
         assert max_layovers in self.MAX_LAYOVERS  # Check against the keys
         assert carryon_bags >= 0
         
         self._print("\tExtracting the page...")
-        flights_data = self._extract(origin, destination, depart_date.strftime("%Y-%m-%d"),
-                                     passengers, ticket_type, max_layovers, carryon_bags,
-                                     max_retries=10)
+        flights_data = self._webscrape(origin, destination, departure_date.strftime("%Y-%m-%d"),
+                                       passengers, ticket_type, max_layovers, carryon_bags,
+                                       max_retries=10)
+        return flights_data
+
+    def parse(self, flights_data: list[str], *, departure_year: int) -> dict:
+        """
+        Parse the scraped results into usable structures and datatypes.
+
+        Args:
+            flights_data (list[str]): Scraped flight data, as a list of raw text.
+            departure_year (int): Year of departure (this information is typically missing in the webscrape text).
+
+        Returns:
+            Parsed and restructured results.
+        """
+        self._print("\tValidating inputs...")
+        assert departure_year >= datetime.today().year  # Cannot look up flights in the past
+
         self._print("\tParsing the info...")
-        # flights_data = ["Departure\nFri, Aug 27\n1,027 kg CO2e\n+13% emissions\nSelect flight\n$1,236\n3:45 PMChicago O'Hare International Airport (ORD)\nTravel time: 7 hr 25 minOvernight\n5:10 AM+1Dublin Airport (DUB)\nAer LingusEconomyAirbus A330EI 122\nAverage legroom (31 in)\nFree ultra fast Wi-Fi\nIn-seat power & USB outlets\nOn-demand video\nEmissions estimate: 749 kg CO2e\nContrail warming potential: Medium\n1 hr 50 min layoverDublin (DUB)\n7:00 AM+1Dublin Airport (DUB)\nTravel time: 2 hr 40 min\n10:40 AM+1Milan Linate Airport (LIN)\nAer LingusEconomyAirbus A320EI 432\nAverage legroom (30 in)\nEmissions estimate: 278 kg CO2e\nContrail warming potential: Low", "Departure\nFri, Aug 27\n835 kg CO2e\n-8% emissions\nSelect flight\n$1,324\n5:10 PMChicago O'Hare International Airport (ORD)\nTravel time: 8 hr 5 minOvernight\n8:15 AM+1Aéroport de Paris-Charles de Gaulle (CDG)\nAir FranceEconomyAirbus A350AF 67\nAverage legroom (31 in)\nIn-seat USB outlet\nOn-demand video\nEmissions estimate: 668 kg CO2e\nContrail warming potential: Medium\n1 hr 35 min layoverParis (CDG)\n9:50 AM+1Aéroport de Paris-Charles de Gaulle (CDG)\nTravel time: 1 hr 30 min\n11:20 AM+1Milan Linate Airport (LIN)\nAir FranceEconomyAirbus A220-300 PassengerAF 1412\nAverage legroom (30 in)\nIn-seat USB outlet\nEmissions estimate: 167 kg CO2e\nContrail warming potential: Low", "Departure\nFri, Aug 27\n997 kg CO2e\n+10% emissions\nSelect flight\n$1,326\n2:10 PMChicago O'Hare International Airport (ORD)\nTravel time: 2 hr 31 min\n5:41 PMBoston Logan International Airport (BOS)\nDeltaEconomyAirbus A319DL 1818\nAverage legroom (31 in)\nFree Wi-Fi\nIn-seat power & USB outlets\nLive TV\nEmissions estimate: 289 kg CO2e\nContrail warming potential: Medium\n2 hr 14 min layoverBoston (BOS)\n7:55 PMBoston Logan International Airport (BOS)\nTravel time: 7 hr 30 minOvernight\n9:25 AM+1Milano Malpensa Airport (MXP)\nDeltaEconomyAirbus A330DL 268\nAverage legroom (31 in)\nFree Wi-Fi\nIn-seat power & USB outlets\nOn-demand video\nEmissions estimate: 708 kg CO2e\nContrail warming potential: Medium"]
-        results = self._parse(flights_data, depart_date)
-        return results
+        extracted_results = self._extract(flights_data)
+        parsed_results = self._parse(extracted_results)
+        return parsed_results

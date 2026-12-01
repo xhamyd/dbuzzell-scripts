@@ -2523,4 +2523,3 @@ In-seat USB outlet
 Emissions estimate: 84 kg CO2e
 Contrail warming potential: High
 Select flight
-=====

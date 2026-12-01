@@ -2,13 +2,14 @@ class ParseRegex:
 
     _CURRENCY_SYMBOLS = ["$", "€", "£", "₹", "¥", "₩"]
     _DURATION_REGEX = r"(?:\d+\shr)?\s?(?:\d+\smin)?"
+    _AIRPORT_REGEX = r"[\w\s'.-]+\s\(\w+\)"
 
     def __init__(self):
         self._parser_order = [
             "departure",
             "departure_date",
             "co2e_kg",
-            "emissions_pct",
+            "emissions",
             "price",
 
             "departing_1",
@@ -27,35 +28,35 @@ class ParseRegex:
             "select_flight"
         ]
 
-        self.parsers = dict(
+        self._parsers = dict(
             departure=self._parse_none,
-            departure_date=self._parse_single,
-            co2e_kg=self._parse_single_int,
-            emissions_pct=self._parse_single_int,
-            price=self._parse_single,  # Keep as a string, because it includes the currency symbol
+            departure_date=self._parse_captured,
+            co2e_kg=self._parse_captured,
+            emissions=self._parse_captured,
+            price=self._parse_captured,
 
-            departing_1=self._parse_multi,
-            travel_1=self._parse_multi,
-            arriving_1=self._parse_multi,
-            plane_info_1=self._parse_multi,
+            departing_1=self._parse_captured,
+            travel_1=self._parse_captured,
+            arriving_1=self._parse_captured,
+            plane_info_1=self._parse_captured,
             amenities_1=self._parse_multiline,
 
-            layover=self._parse_multi,
+            layover=self._parse_captured,
 
-            departing_2=self._parse_multi,
-            travel_2=self._parse_multi,
-            arriving_2=self._parse_multi,
-            plane_info_2=self._parse_multi,
+            departing_2=self._parse_captured,
+            travel_2=self._parse_captured,
+            arriving_2=self._parse_captured,
+            plane_info_2=self._parse_captured,
             amenities_2=self._parse_multiline,
             select_flight=self._parse_none
         )
-        assert list(self.parsers.keys()) == self._parser_order
+        assert list(self._parsers.keys()) == self._parser_order
 
-        self.regexes = dict(
+        self._regexes = dict(
             departure=r"Departure",
             departure_date=self._build_regex("departure_date", r"[\w,\s]+"),
             co2e_kg=self._build_co2e_regex(),
-            emissions_pct=self._build_emissions_regex(),
+            emissions=self._build_emissions_regex(),
             price=self._build_price_regex(),
 
             departing_1=self._build_leg_regex("departing", 1),
@@ -73,7 +74,7 @@ class ParseRegex:
             amenities_2=self._build_regex("amenities_2", r".+"),
             select_flight=r"Select flight"
         )
-        assert list(self.regexes.keys()) == self._parser_order
+        assert list(self._regexes.keys()) == self._parser_order
 
     def __getitem__(self, subscript):
         """Usage: obj[<ind>] or obj[<name>] returns (<name>, <parser>, <regex>)"""
@@ -85,15 +86,19 @@ class ParseRegex:
         else:
             raise ValueError("Must provide the index or name for the parser/regex to lookup")
 
-        return key, self.parsers[key], self.regexes[key]
+        return key, self._parsers[key], self._regexes[key]
     
     def __iter__(self):
         for parser_name in self._parser_order:
-            yield (parser_name, self.parsers[parser_name], self.regexes[parser_name])
+            yield (parser_name, self._parsers[parser_name], self._regexes[parser_name])
+
+    def __len__(self):
+        assert len(self._parser_order) == len(self._parsers) == len(self._regexes)
+        return len(self._parser_order)
                 
     def __str__(self):
         """Return the full string of all parsers combined."""
-        return rf"^{r"\n".join(self.regexes.values())}\n$"
+        return rf"^{r"\n".join(self._regexes.values())}\n$"
 
     @property
     def regex_str(self):
@@ -108,21 +113,18 @@ class ParseRegex:
         return self._build_regex("co2e_kg", r"[\d,]+") + r"\skg\sCO2e"
 
     def _build_emissions_regex(self) -> str:
-        return self._build_regex("emissions_pct", r"(?:\+|\-)\d+") + r"%\semissions"
+        return self._build_regex("emissions", r"(?:(?:\+|\-)\d+%|Avg)") + r"\semissions"
 
     def _build_price_regex(self) -> str:
         symbols_str = "".join(self._CURRENCY_SYMBOLS)
-        return self._build_regex("price", fr"[{symbols_str}][\d,]+")
+        return self._build_regex("price", fr"(?:[{symbols_str}][\d,]+|Price unavailable)")
         
     def _build_leg_regex(self, flight_type: str, leg_num: int) -> str:
         return (
             self._build_regex(f"{flight_type}_time_{leg_num}", r"\d+:\d+\s(?:A|P)M") +  # eg. departing_time_1
             self._build_regex(f"{flight_type}_days_{leg_num}", r"\+\d") +               # eg. departing_days_1
             r"?" +
-            self._build_regex(f"{flight_type}_airport_{leg_num}", r"[\w\s'-]+") +       # eg. departing_airport_1
-            r"\s\(" +
-            self._build_regex(f"{flight_type}_airport_code_{leg_num}", r"\w+") +        # eg. departing_airport_code_1
-            r"\)"
+            self._build_regex(f"{flight_type}_airport_{leg_num}", self._AIRPORT_REGEX)  # eg. departing_airport_1
         )
 
     def _build_travel_regex(self, leg_num: int) -> str:
@@ -139,7 +141,7 @@ class ParseRegex:
         return (
             self._build_regex(f"airline_{leg_num}", r"[\w\s]+") +
             self._build_regex(f"ticket_type_{leg_num}", ticket_types_regex) +
-            self._build_regex(f"plane_{leg_num}", r"[\w\s-]+") +
+            self._build_regex(f"plane_{leg_num}", r"[\w\s\-\(\)]+") +
             self._build_regex(f"flight_num_{leg_num}", r"\w{2}\s\d+")
         )
 
@@ -147,35 +149,20 @@ class ParseRegex:
         return (
             self._build_regex("layover_time", self._DURATION_REGEX) +
             r"\slayover" +
-            self._build_regex("layover_airport", r"[\w\s'-]+") +
-            r"\s\(" + self._build_regex("layover_airport_code", r"\w+") + r"\)" +
-            self._build_regex("long_layover", r"Long layover") + r"?"
+            self._build_regex("layover_airport", r"[\w\s'.-]+?(?:\s\(\w+\))?") +
+            self._build_regex("layover_additional", r"Long layover|Transfer from .+") + r"?$"
         )
 
     def _parse_none(self, match) -> None:
         # If we don't want the value, we just want to know the existence of the text     
         pass
 
-    def _parse_single(self, match) -> dict:
-        # There will only be a single key-value pair in `groupdict()`:
-        #    "CaptureGroup name" -> "captured value"
+    def _parse_captured(self, match) -> dict:
         return match.groupdict()
 
-    def _parse_single_int(self, match) -> dict:
-        # Similar to parse single, but convert the value to a number
-        res = match.groupdict()
-        key = next(iter(res))
-        try:
-            val = int(res[key])
-        except ValueError:
-            val = res[key]        
-        return {key: val}
-
-    def _parse_multi(self, match) -> dict:
-        raise NotImplementedError
-
     def _parse_multiline(self, match) -> dict:
-        raise NotImplementedError
+        # All parsing happens at the line-reading scope, nothing to do here
+        raise NotImplementedError("Parser should not be called directly")
         
 
 def test_ParseRegex():
@@ -183,21 +170,21 @@ def test_ParseRegex():
         r"^Departure\n"
         r"(?P<departure_date>[\w,\s]+)\n"
         r"(?P<co2e_kg>[\d,]+)\skg\sCO2e\n"
-        r"(?P<emissions_pct>(?:\+|\-)\d+)%\semissions\n"
-        r"(?P<price>[$€£₹¥₩][\d,]+)\n"
+        r"(?P<emissions>(?:(?:\+|\-)\d+%|Avg))\semissions\n"
+        r"(?P<price>(?:[$€£₹¥₩][\d,]+|Price unavailable))\n"
 
-        r"(?P<departing_time_1>\d+:\d+\s(?:A|P)M)(?P<departing_days_1>\+\d)?(?P<departing_airport_1>[\w\s'-]+)\s\((?P<departing_airport_code_1>\w+)\)\n"
+        r"(?P<departing_time_1>\d+:\d+\s(?:A|P)M)(?P<departing_days_1>\+\d)?(?P<departing_airport_1>[\w\s'.-]+\s\(\w+\))\n"
         r"Travel\stime:\s(?P<travel_time_1>(?:\d+\shr)?\s?(?:\d+\smin)?)(?P<overnight_1>Overnight)?\n"
-        r"(?P<arriving_time_1>\d+:\d+\s(?:A|P)M)(?P<arriving_days_1>\+\d)?(?P<arriving_airport_1>[\w\s'-]+)\s\((?P<arriving_airport_code_1>\w+)\)\n"
-        r"(?P<airline_1>[\w\s]+)(?P<ticket_type_1>(?:Economy|Premium Economy|Business Class|First Class))(?P<plane_1>[\w\s-]+)(?P<flight_num_1>\w{2}\s\d+)\n"
+        r"(?P<arriving_time_1>\d+:\d+\s(?:A|P)M)(?P<arriving_days_1>\+\d)?(?P<arriving_airport_1>[\w\s'.-]+\s\(\w+\))\n"
+        r"(?P<airline_1>[\w\s]+)(?P<ticket_type_1>(?:Economy|Premium Economy|Business Class|First Class))(?P<plane_1>[\w\s\-\(\)]+)(?P<flight_num_1>\w{2}\s\d+)\n"
         r"(?P<amenities_1>.+)\n"
 
-        r"(?P<layover_time>(?:\d+\shr)?\s?(?:\d+\smin)?)\slayover(?P<layover_airport>[\w\s'-]+)\s\((?P<layover_airport_code>\w+)\)(?P<long_layover>Long layover)?\n"
+        r"(?P<layover_time>(?:\d+\shr)?\s?(?:\d+\smin)?)\slayover(?P<layover_airport>[\w\s'.-]+?(?:\s\(\w+\))?)(?P<layover_additional>Long layover|Transfer from .+)?$\n"
         
-        r"(?P<departing_time_2>\d+:\d+\s(?:A|P)M)(?P<departing_days_2>\+\d)?(?P<departing_airport_2>[\w\s'-]+)\s\((?P<departing_airport_code_2>\w+)\)\n"
+        r"(?P<departing_time_2>\d+:\d+\s(?:A|P)M)(?P<departing_days_2>\+\d)?(?P<departing_airport_2>[\w\s'.-]+\s\(\w+\))\n"
         r"Travel\stime:\s(?P<travel_time_2>(?:\d+\shr)?\s?(?:\d+\smin)?)(?P<overnight_2>Overnight)?\n"
-        r"(?P<arriving_time_2>\d+:\d+\s(?:A|P)M)(?P<arriving_days_2>\+\d)?(?P<arriving_airport_2>[\w\s'-]+)\s\((?P<arriving_airport_code_2>\w+)\)\n"
-        r"(?P<airline_2>[\w\s]+)(?P<ticket_type_2>(?:Economy|Premium Economy|Business Class|First Class))(?P<plane_2>[\w\s-]+)(?P<flight_num_2>\w{2}\s\d+)\n"
+        r"(?P<arriving_time_2>\d+:\d+\s(?:A|P)M)(?P<arriving_days_2>\+\d)?(?P<arriving_airport_2>[\w\s'.-]+\s\(\w+\))\n"
+        r"(?P<airline_2>[\w\s]+)(?P<ticket_type_2>(?:Economy|Premium Economy|Business Class|First Class))(?P<plane_2>[\w\s\-\(\)]+)(?P<flight_num_2>\w{2}\s\d+)\n"
         r"(?P<amenities_2>.+)\n"
         r"Select flight\n$"
     )
