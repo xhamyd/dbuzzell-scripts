@@ -233,50 +233,69 @@ class GoogleFlights:
         return card_infos
 
     @staticmethod
-    def _parse_flight_segment(ptime, pdays, pairport, depart_date):
-        _airport_code_split_regex = re.compile(r"(?P<name>[\w\s'.-]+)\s\((?P<code>\w+)\)")
-
+    def _parse_flight_segment(ptime, pdays, depart_date) -> datetime:
         parsed_time = datetime.strptime(ptime, "%I:%M %p")
         parsed_days = 0 if pdays is None else int(pdays)
         parsed_datetime = parsed_time.replace(year=depart_date.year,
                                               month=depart_date.month,
                                               day=depart_date.day + parsed_days)
 
+        return parsed_datetime
+
+    @staticmethod
+    def _parse_airport(pairport) -> dict:
+        _airport_code_split_regex = re.compile(r"(?P<name>[\w\s'.-]+)?(?:\s\((?P<code>\w+)\))?")
+
         parsed_match = _airport_code_split_regex.match(pairport)
         assert parsed_match is not None
         # parsed_airport = parsed_match.group('name')
-        # parsed_airport_code = parsed_match.group('code')
+        # parsed_airport_code = parsed_match.group('code') if exists
 
-        return parsed_datetime, parsed_match.groupdict()
+        return parsed_match.groupdict()
+        
+    @staticmethod
+    def _parse_duration(ptime) -> timedelta:
+        _duration_regex = re.compile(r"(?:(?P<hrs>\d+) hr)?\s?(?:(?P<mins>\d+) min)?")
 
-    # @staticmethod
-    # def _parse_flight_leg(ptime, povernight, pairline, pticket, pplane, pflight, pamenities) -> dict:
-    #     if (time_match := re.match(r"(\d+) hr (\d+) min", ptime)) is None:
-    #         parsed_time = ptime
-    #     else:
-    #         parsed_time = timedelta(hours=int(time_match.group(1)),
-    #                                 minutes=int(time_match.group(2)))
-    #     parsed_overnight = True if povernight else False
-    #     parsed_amenities = pamenities.splitlines()
+        parsed_match = _duration_regex.match(ptime)
+        assert parsed_match is not None
 
-    #     return dict(travel_time=parsed_time,
-    #                 overnight=parsed_overnight,
-    #                 airline=pairline,
-    #                 ticket_type=pticket,
-    #                 plane=pplane,
-    #                 flight_num=pflight,
-    #                 amenities=parsed_amenities)
+        return timedelta(hours=0 if parsed_match.group("hrs") is None else int(parsed_match.group("hrs")),
+                         minutes=0 if parsed_match.group("mins") is None else int(parsed_match.group("mins")))
 
-    # @staticmethod
-    # def _parse_layover(ptime, pname, pcode) -> dict:
-    #     if (time_match := re.match(r"(\d+) hr (\d+) min", ptime)) is None:
-    #         parsed_time = ptime
-    #     else:
-    #         parsed_time = timedelta(hours=int(time_match.group(1)),
-    #                                 minutes=int(time_match.group(2)))
-    #     parsed_airport = dict(name=pname, code=pcode)
+    def _parse_flight_leg(self, result, leg_num: int, depart_date: datetime) -> dict:
+        departing_time = self._parse_flight_segment(result[f"departing_time_{leg_num}"],
+                                                    result[f"departing_days_{leg_num}"],
+                                                    depart_date)
+        departing_airport = self._parse_airport(result[f"departing_airport_{leg_num}"])
 
-    #     return dict(layover_time=parsed_time, airport=parsed_airport)
+        travel_time = self._parse_duration(result[f"travel_time_{leg_num}"])
+        overnight = False if result[f"overnight_{leg_num}"] is None else True
+
+        arriving_time = self._parse_flight_segment(result[f"arriving_time_{leg_num}"],
+                                                   result[f"arriving_days_{leg_num}"],
+                                                   depart_date)
+        arriving_airport = self._parse_airport(result[f"arriving_airport_{leg_num}"])
+
+        amenities = result[f"amenities_{leg_num}"].splitlines()
+
+        return dict(
+            departing=dict(
+                datetime=departing_time,
+                airport=departing_airport
+            ),
+            travel_time=travel_time,
+            overnight=overnight,
+            arriving=dict(
+                datetime=arriving_time,
+                airport=arriving_airport
+            ),
+            airline=result[f"airline_{leg_num}"],
+            ticket_type=result[f"ticket_type_{leg_num}"],
+            plane=result[f"plane_{leg_num}"],
+            flight_num=result[f"flight_num_{leg_num}"],
+            amenities=amenities
+        )
 
     def _extract(self, card_infos: list[str]) -> list[dict]:
         parse_regex_collection = ParseRegex()
@@ -364,118 +383,60 @@ class GoogleFlights:
 
     def _parse(self, results: list[dict], departure_year: int) -> list[dict]:
         # 2. Data clean - refined parsing of data types/info
-        _duration_regex = re.compile(r"(?P<hrs>\d+) hr (?P<mins>\d+) min")
-
         for result in results:
             depart_date = datetime.strptime(result["departure_date"], "%a, %b %#d").replace(year=departure_year)
             co2e_kg = int(result["co2e_kg"])
-            emissions = int(result["emissions"].removesuffix("%"))
-            # price = result["price"]
+            emissions = 0 if result["emissions"] == "Avg" else int(result["emissions"].removesuffix("%"))
+            if result["price"] == "Price unavailable":
+                price = None
+            else:
+                price_sym, price_num = result["price"][0], int(result["price"][1:].replace(",", ""))
+                price = dict(amt=price_num, currency=price_sym)
 
-            departing_time_1, departing_airport_1 = self._parse_flight_segment(result["departing_time_1"],
-                                                                               result["departing_days_1"],
-                                                                               result["departing_airport_1"],
-                                                                               depart_date)
+            flights = list()
+            flights.append(self._parse_flight_leg(result, 1, depart_date))
 
-            travel_1_match = _duration_regex.match(result["travel_time_1"])
-            assert travel_1_match is not None
-            travel_time_1 = timedelta(hours=int(travel_1_match.group("hrs")),
-                                      minutes=int(travel_1_match.group("mins")))
-            overnight_1 = False if result["overnight_1"] is None else True
-
-            arriving_time_1, arriving_airport_1 = self._parse_flight_segment(result["arriving_time_1"],
-                                                                             result["arriving_days_1"],
-                                                                             result["arriving_airport_1"],
-                                                                             depart_date)
-
-            flight_1 = dict(
-                departing=dict(
-                    datetime=departing_time_1,
-                    airport=departing_airport_1
-                ),
-                travel_time=travel_time_1,
-                overnight=overnight_1,
-                arriving=dict(
-                    datetime=arriving_time_1,
-                    airport=arriving_airport_1
+            try:
+                layover_time = self._parse_duration(result["layover_time"])
+                layover_airport = self._parse_airport(result["layover_airport"])
+                layover_additional = result["layover_additional"]
+                layover = dict(
+                    elapsed_time=layover_time,
+                    airport=layover_airport,
+                    isLongLayover=(layover_additional is not None and "Long layover" in layover_additional)
                 )
-            )
+
+            except KeyError:                    
+                # Nonstop flight
+                layover = "N/A"
+
+            if layover != "N/A":
+                # There's a second flight leg to parse!
+                flight_2 = self._parse_flight_leg(result, 2, depart_date)
+                flights.append(flight_2)
+
 
             result["co2e_kg"] = co2e_kg
             result["emissions"] = emissions
-            result["flights"] = [flight_1]
+            result["price"] = price
+            result["flights"] = flights
+
+            result["layover"] = layover
+
+            # Remove parsed keys
             del result["departure_date"], \
                 result["departing_time_1"], result["departing_days_1"], result["departing_airport_1"], \
                 result["travel_time_1"], result["overnight_1"], \
-                result["arriving_time_1"], result["arriving_days_1"], result["arriving_airport_1"]
-            # "plane_info_1",
-            # "amenities_1",
-
-            # "layover",
-
-            # "departing_2",
-            # "travel_2",
-            # "arriving_2",
-            # "plane_info_2",
-            # "amenities_2",
-            # "select_flight"
-
-            print(result)
-            print()
-            print(result["flights"])
-            print()
-            raise NotImplementedError
+                result["arriving_time_1"], result["arriving_days_1"], result["arriving_airport_1"], \
+                result["airline_1"], result["ticket_type_1"], result["plane_1"], result["flight_num_1"], result["amenities_1"]
+            if layover != "N/A":
+                del result["layover_time"], result["layover_airport"], result["layover_additional"], \
+                    result["departing_time_2"], result["departing_days_2"], result["departing_airport_2"], \
+                    result["travel_time_2"], result["overnight_2"], \
+                    result["arriving_time_2"], result["arriving_days_2"], result["arriving_airport_2"], \
+                    result["airline_2"], result["ticket_type_2"], result["plane_2"], result["flight_num_2"], result["amenities_2"]
 
         return results
-
-        #     if (parse_match := parse_regex.fullmatch(card)) is None:
-        #         self._print("Card didn't parse cleanly, breakpoint to debug:")
-        #         breakpoint()
-        #         raise RuntimeError
-        #     else:
-        #         parse_dict = parse_match.groupdict()
-
-        #     card_dict = dict()
-        #     card_dict["departure_date"] = parse_dict["departure_date"]
-        #     if (co2_match := re.match(r"([\d,]+)\skg\sCO2e", parse_dict["co2_kg"])) is None:
-        #         # Skip CO2 parsing, give the raw value
-        #         card_dict["co2"] = parse_dict["co2_kg"]
-        #     else:
-        #         card_dict["co2_kg"] = int(co2_match.group(1).replace(",", ""))
-        #     if (emissions_match := re.match(r"((?:\+|\-)\d+)%\semissions", parse_dict["emissions"])) is None:
-        #         # Skip emissions parsing, give the raw value
-        #         card_dict["emissions"] = parse_dict["emissions"]
-        #     else:
-        #         card_dict["emissions_pct"] = int(emissions_match.group(1))
-        #     card_dict["price"] = parse_dict["price"]
-        #     card_dict["layover"] = self._parse_layover(parse_dict["layover_time"],
-        #                                                parse_dict["layover_airport"],
-        #                                                parse_dict["layover_airport_code"])
-
-        #     card_dict["flights"] = list()
-        #     for leg_i in (1, 2):
-        #         flight_leg = dict(departing=self._parse_flight_segment(parse_dict[f"departing_time_{leg_i}"],
-        #                                                                parse_dict[f"departing_days_{leg_i}"],
-        #                                                                parse_dict[f"departing_airport_{leg_i}"],
-        #                                                                parse_dict[f"departing_airport_code_{leg_i}"],
-        #                                                                depart_date),
-        #                           arriving=self._parse_flight_segment(parse_dict[f"arriving_time_{leg_i}"],
-        #                                                               parse_dict[f"arriving_days_{leg_i}"],
-        #                                                               parse_dict[f"arriving_airport_{leg_i}"],
-        #                                                               parse_dict[f"arriving_airport_code_{leg_i}"],
-        #                                                               depart_date))
-        #         flight_leg |= self._parse_flight_leg(parse_dict[f"travel_time_{leg_i}"],
-        #                                              parse_dict[f"overnight_{leg_i}"],
-        #                                              parse_dict[f"airline_{leg_i}"],
-        #                                              parse_dict[f"ticket_type_{leg_i}"],
-        #                                              parse_dict[f"plane_{leg_i}"],
-        #                                              parse_dict[f"flight_num_{leg_i}"],
-        #                                              parse_dict[f"amenities_{leg_i}"])
-        #         card_dict["flights"].append(flight_leg)
-
-        #     results.append(card_dict)
-
-        # return results
 
     def search(self, origin, destination, departure_date,
                passengers=1, ticket_type="Economy", max_layovers=-1, carryon_bags=0) -> list[str]:
@@ -508,7 +469,7 @@ class GoogleFlights:
                                        max_retries=10)
         return flights_data
 
-    def parse(self, flights_data: list[str], *, departure_year: int) -> dict:
+    def parse(self, flights_data: list[str], *, departure_year: int) -> list[dict]:
         """
         Parse the scraped results into usable structures and datatypes.
 

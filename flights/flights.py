@@ -11,15 +11,15 @@ def output_results(flights: list[dict], output_file):
         res["Rank"] = None
         res["Airline"] = set(flight['flights'][i]['airline'] for i in range(len(flight["flights"])))
         res["Flight 1 Number"] = flight['flights'][0]['flight_num']
-        res["Flight 1 - Start Time"] = flight['flights'][0]['departing']['time'].strftime('%a, %b %#d @ %#I:%M%p')
-        res["Flight 1 - End Time"] = flight['flights'][0]['arriving']['time'].strftime('%a, %b %#d @ %#I:%M%p')
+        res["Flight 1 - Start Time"] = flight['flights'][0]['departing']['datetime'].strftime('%a, %b %#d @ %#I:%M%p')
+        res["Flight 1 - End Time"] = flight['flights'][0]['arriving']['datetime'].strftime('%a, %b %#d @ %#I:%M%p')
         breakpoint()
 
     
 def main():
     DEPARTURE_DATE = datetime(year=2027, month=8, day=27)
 
-    flights = GoogleFlights(headless=False, debug=True)
+    flights = GoogleFlights(headless=False, debug=False)
     # print("Searching for flights...")
     # flight_text = flights.search("ORD", "MXP", DEPARTURE_DATE,
     #                              passengers=1, ticket_type="Economy", max_layovers=1, carryon_bags=1)
