@@ -1,6 +1,6 @@
 """Source: https://github.com/hugoglvs/google-flights-scraper"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import time
 from typing import Optional
@@ -232,15 +232,22 @@ class GoogleFlights:
 
         return card_infos
 
-    # @staticmethod
-    # def _parse_flight_segment(ptime, pdays, pname, pcode, depart_date):
-    #     # Add date info to parsed time info
-    #     parsed_time = datetime.strptime(ptime, "%I:%M %p").replace(year=depart_date.year,
-    #                                                                month=depart_date.month,
-    #                                                                day=depart_date.day)
-    #     parsed_days = int(pdays) if pdays else 0
-    #     parsed_airport = dict(name=pname, code=pcode)
-    #     return dict(time=parsed_time, days=parsed_days, airport=parsed_airport)
+    @staticmethod
+    def _parse_flight_segment(ptime, pdays, pairport, depart_date):
+        _airport_code_split_regex = re.compile(r"(?P<name>[\w\s'.-]+)\s\((?P<code>\w+)\)")
+
+        parsed_time = datetime.strptime(ptime, "%I:%M %p")
+        parsed_days = 0 if pdays is None else int(pdays)
+        parsed_datetime = parsed_time.replace(year=depart_date.year,
+                                              month=depart_date.month,
+                                              day=depart_date.day + parsed_days)
+
+        parsed_match = _airport_code_split_regex.match(pairport)
+        assert parsed_match is not None
+        # parsed_airport = parsed_match.group('name')
+        # parsed_airport_code = parsed_match.group('code')
+
+        return parsed_datetime, parsed_match.groupdict()
 
     # @staticmethod
     # def _parse_flight_leg(ptime, povernight, pairline, pticket, pplane, pflight, pamenities) -> dict:
@@ -355,11 +362,69 @@ class GoogleFlights:
 
         return results
 
-    def _parse(self, results: list[dict]) -> list[dict]:
+    def _parse(self, results: list[dict], departure_year: int) -> list[dict]:
         # 2. Data clean - refined parsing of data types/info
+        _duration_regex = re.compile(r"(?P<hrs>\d+) hr (?P<mins>\d+) min")
+
         for result in results:
-            result["departure_date"] = datetime.strptime(result["departure_date"], "%a, %b %#d")
-            breakpoint()
+            depart_date = datetime.strptime(result["departure_date"], "%a, %b %#d").replace(year=departure_year)
+            co2e_kg = int(result["co2e_kg"])
+            emissions = int(result["emissions"].removesuffix("%"))
+            # price = result["price"]
+
+            departing_time_1, departing_airport_1 = self._parse_flight_segment(result["departing_time_1"],
+                                                                               result["departing_days_1"],
+                                                                               result["departing_airport_1"],
+                                                                               depart_date)
+
+            travel_1_match = _duration_regex.match(result["travel_time_1"])
+            assert travel_1_match is not None
+            travel_time_1 = timedelta(hours=int(travel_1_match.group("hrs")),
+                                      minutes=int(travel_1_match.group("mins")))
+            overnight_1 = False if result["overnight_1"] is None else True
+
+            arriving_time_1, arriving_airport_1 = self._parse_flight_segment(result["arriving_time_1"],
+                                                                             result["arriving_days_1"],
+                                                                             result["arriving_airport_1"],
+                                                                             depart_date)
+
+            flight_1 = dict(
+                departing=dict(
+                    datetime=departing_time_1,
+                    airport=departing_airport_1
+                ),
+                travel_time=travel_time_1,
+                overnight=overnight_1,
+                arriving=dict(
+                    datetime=arriving_time_1,
+                    airport=arriving_airport_1
+                )
+            )
+
+            result["co2e_kg"] = co2e_kg
+            result["emissions"] = emissions
+            result["flights"] = [flight_1]
+            del result["departure_date"], \
+                result["departing_time_1"], result["departing_days_1"], result["departing_airport_1"], \
+                result["travel_time_1"], result["overnight_1"], \
+                result["arriving_time_1"], result["arriving_days_1"], result["arriving_airport_1"]
+            # "plane_info_1",
+            # "amenities_1",
+
+            # "layover",
+
+            # "departing_2",
+            # "travel_2",
+            # "arriving_2",
+            # "plane_info_2",
+            # "amenities_2",
+            # "select_flight"
+
+            print(result)
+            print()
+            print(result["flights"])
+            print()
+            raise NotImplementedError
 
         return results
 
@@ -459,5 +524,5 @@ class GoogleFlights:
 
         self._print("\tParsing the info...")
         extracted_results = self._extract(flights_data)
-        parsed_results = self._parse(extracted_results)
+        parsed_results = self._parse(extracted_results, departure_year)
         return parsed_results

@@ -24,6 +24,7 @@ def main():
     # flight_text = flights.search("ORD", "MXP", DEPARTURE_DATE,
     #                              passengers=1, ticket_type="Economy", max_layovers=1, carryon_bags=1)
     flight_text = Path("./meow.txt").read_text(encoding="latin-1").split("=====\n")
+
     results = flights.parse(flight_text, departure_year=DEPARTURE_DATE.year)
     output_results(results, Path("./google_flights.csv"))
 
