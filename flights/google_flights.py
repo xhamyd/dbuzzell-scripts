@@ -244,14 +244,12 @@ class GoogleFlights:
 
     @staticmethod
     def _parse_airport(pairport) -> dict:
-        _airport_code_split_regex = re.compile(r"(?P<name>[\w\s'.-]+)?(?:\s\((?P<code>\w+)\))?")
+        _airport_code_split_regex = re.compile(r"(?P<name>[\w\s'.-]+)?\s?(?:\((?P<code>\w+)\))?")
 
         parsed_match = _airport_code_split_regex.match(pairport)
         assert parsed_match is not None
-        # parsed_airport = parsed_match.group('name')
-        # parsed_airport_code = parsed_match.group('code') if exists
 
-        return parsed_match.groupdict()
+        return {k: None if v is None else v.rstrip() for k, v in parsed_match.groupdict().items()}
         
     @staticmethod
     def _parse_duration(ptime) -> timedelta:
