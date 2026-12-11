@@ -59,7 +59,7 @@ def output_results(flights: list[dict], output_file, access_date: datetime = dat
 def main():
     DEPARTURE_DATE = datetime(year=2027, month=9, day=1)
 
-    flights = GoogleFlights(headless=True, debug=False)
+    flights = GoogleFlights(headless=False, debug=False)
     print("Searching for flights...")
     flight_text = flights.search("MXP", "ORD", DEPARTURE_DATE,
                                  passengers=1, ticket_type="Economy", max_layovers=1, carryon_bags=1)

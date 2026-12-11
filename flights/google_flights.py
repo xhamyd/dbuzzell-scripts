@@ -69,7 +69,7 @@ class GoogleFlights:
 
             self._print(f"\t\t\tReloading page (attempt #{attempt + 1} out of {max_retries})...")
             page.reload(wait_until="domcontentloaded")
-            page.wait_for_timeout(3000)
+            page.wait_for_timeout(5000)
         else:
             # Didn't break, retries failed
             self._debug_page(page)
